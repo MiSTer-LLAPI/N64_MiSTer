@@ -1,9 +1,12 @@
 """A compiler exit code or one favorable corner cannot accept a build."""
 import importlib.util
+import io
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SPEC = importlib.util.spec_from_file_location("n64_build_candidate", Path(__file__).parents[1] / "build_candidate.py")
 BUILD = importlib.util.module_from_spec(SPEC)
@@ -87,6 +90,68 @@ class TimingAcceptance(unittest.TestCase):
             output = root / "TIMING.json"
             self.assertFalse(BUILD.timing_gate(root / "missing.sta.rpt", output))
             self.assertFalse(json.loads(output.read_text())["accepted"])
+
+    def test_failed_sta_does_not_relabel_compile_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outputs = root / "output_files"
+            reports = root / "reports"
+            outputs.mkdir()
+            reports.mkdir()
+            (outputs / "N64.sta.rpt").write_text(report())
+            (outputs / "N64.sta.summary").write_text("previous compile")
+            def failed(command, log):
+                log.write_text("Error: analysis command failed\n")
+                return 3
+            with mock.patch.object(BUILD, "logged", side_effect=failed):
+                self.assertEqual(BUILD.multicorner_timing(outputs, reports), (3, False))
+            receipt = json.loads((reports / "TIMING.json").read_text())
+            self.assertFalse(receipt["accepted"])
+            self.assertIsNone(receipt["report"])
+            self.assertIsNone(receipt["report_sha256"])
+            self.assertTrue(receipt["errors"])
+            self.assertEqual(receipt["command_log_sha256"], BUILD.sha256(reports / receipt["command_log"]))
+            self.assertFalse((reports / "multicorner-reports").exists())
+
+    def test_successful_sta_exit_cannot_reuse_old_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outputs = root / "output_files"
+            reports = root / "reports"
+            outputs.mkdir()
+            reports.mkdir()
+            (outputs / "N64.sta.rpt").write_text(report())
+            with mock.patch.object(BUILD, "logged", return_value=0):
+                self.assertEqual(BUILD.multicorner_timing(outputs, reports), (0, False))
+            self.assertFalse((reports / "multicorner-reports/N64.sta.rpt").exists())
+            self.assertFalse(json.loads((reports / "TIMING.json").read_text())["accepted"])
+
+    def test_raw_log_is_streamed_before_process_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            acknowledgement = root / "streamed"
+            class LiveBuffer(io.BytesIO):
+                def write(self, data):
+                    if b"first\r\n" in data:
+                        acknowledgement.touch()
+                    return super().write(data)
+            buffer = LiveBuffer()
+            console = io.TextIOWrapper(buffer, encoding="utf-8", newline="")
+            script = ("import os,pathlib,sys,time; "
+                      "os.write(1,b'first\\r\\n'); "
+                      "deadline=time.monotonic()+3\n"
+                      "while not pathlib.Path(sys.argv[1]).exists():\n"
+                      " if time.monotonic()>deadline: sys.exit(7)\n"
+                      " time.sleep(.01)\n"
+                      "os.write(2,b'second\\x00\\xff\\n'); sys.exit(3)\n")
+            with mock.patch.object(sys, "stdout", console):
+                code = BUILD.logged([sys.executable, "-c", script, str(acknowledgement)], root / "raw.log")
+            observed = buffer.getvalue()
+            console.detach()
+            self.assertEqual(code, 3)
+            expected = b"first\r\nsecond\x00\xff\n"
+            self.assertEqual((root / "raw.log").read_bytes(), expected)
+            self.assertIn(expected, observed)
 
 
 if __name__ == "__main__":
