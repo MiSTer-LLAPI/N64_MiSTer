@@ -1,0 +1,79 @@
+name: N64 LLAPI 1.2 rumble - compile and timing
+
+on:
+  push:
+    branches:
+      - feature/n64-llapi12-rumble
+      - feature/n64-turbo-llapi12-rumble
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: n64-llapi-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  VARIANT: ${{ github.ref_name == 'feature/n64-turbo-llapi12-rumble' && 'turbo' || 'normal' }}
+
+jobs:
+  validate:
+    if: github.repository == 'MiSTer-LLAPI/N64_MiSTer' && (github.ref_name == 'feature/n64-llapi12-rumble' || github.ref_name == 'feature/n64-turbo-llapi12-rumble')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install the simulation tool
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y iverilog
+      - name: Verify the rumble integration and timing acceptance gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p llapi-reports/simulation
+          python3 llapi/run_checks.py 2>&1 | tee llapi-reports/simulation/checks.log
+          python3 -m unittest discover -s llapi/tests -p test_build_gates.py -v 2>&1 | tee llapi-reports/simulation/build-gates.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: N64-LLAPI-${{ env.VARIANT }}-simulation-reports
+          path: llapi-reports/simulation/
+          if-no-files-found: error
+
+  candidate:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      BUILD_IMAGE: jotego/jtcore20@sha256:a0397645aeac483f90718c89e5fd491c4889db6e4202bcba7f7f7770e14beb6b
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile N64 and require five-category multicorner timing
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network host --entrypoint /bin/bash \
+            -e GITHUB_SHA -e GITHUB_REF_NAME -e GITHUB_RUN_ID -e GITHUB_RUN_ATTEMPT -e BUILD_IMAGE -e VARIANT \
+            -v "$PWD:/n64" -w /n64 "$BUILD_IMAGE" -ec '
+              git config --global --add safe.directory /n64
+              python3 llapi/build_candidate.py --variant "$VARIANT" --output llapi-reports'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: N64-LLAPI-${{ env.VARIANT }}-candidate-hardware-untested
+          path: llapi-reports/${{ env.VARIANT }}/candidate/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: N64-LLAPI-${{ env.VARIANT }}-original-build-reports
+          path: |
+            llapi-reports/${{ env.VARIANT }}/
+            !llapi-reports/${{ env.VARIANT }}/candidate/
+          if-no-files-found: error
