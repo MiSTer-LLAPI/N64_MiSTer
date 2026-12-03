@@ -404,7 +404,7 @@ parameter CONF_STR = {
 	"Restore state 3,",
 	"Save to state 4,",
 	"Restore state 4;",
-	"V,v",`BUILD_DATE
+	"V,LLAPI 1.2 Rumble ",`BUILD_DATE
 };
 
 wire  [1:0] buttons;
@@ -769,11 +769,28 @@ always_comb begin
 		USER_OUT[5] = llapi_data_o2;
 end
 
+// controller id is 0 if there is either an Atari controller or no controller
+// if id is 0, assume there is no controller
+// also check for 255 ('Searching mode') and treat that as 'no controller' as well
+wire use_llapi  = llapi_en && ((|llapi_type  && ~(&llapi_type))); //  || llapi_button_pressed);
+wire use_llapi2 = llapi_en2 && ((|llapi_type2 && ~(&llapi_type2))); // || llapi_button_pressed2);
+
+wire [1:0] llapi_rumble_request;
+
+n64_llapi_rumble llapi_rumble
+(
+    .CLK_50M(CLK_50M),
+    .ENABLE(~OSD_STATUS),
+    .N64_RUMBLE(rumble[1:0]),
+    .PORT_ACTIVE({use_llapi2, use_llapi}),
+    .LLAPI_RUMBLE(llapi_rumble_request)
+);
+
 //Port 1 conf
 LLAPI llapi
 (
 	.CLK_50M(CLK_50M),
-	.LLAPI_SYNC(vblank),
+	.LLAPI_SYNC(VBlank),
 	.IO_LATCH_IN(USER_IN[0]),
 	.IO_LATCH_OUT(llapi_latch_o),
 	.IO_DATA_IN(USER_IN[1]),
@@ -782,14 +799,15 @@ LLAPI llapi
 	.LLAPI_BUTTONS(llapi_buttons),
 	.LLAPI_ANALOG(llapi_analog),
 	.LLAPI_TYPE(llapi_type),
-	.LLAPI_EN(llapi_en)
+	.LLAPI_EN(llapi_en),
+	.N64_RUMBLE(llapi_rumble_request[0])
 );
 
 //Port 2 conf
 LLAPI llapi2
 (
 	.CLK_50M(CLK_50M),
-	.LLAPI_SYNC(vblank),
+	.LLAPI_SYNC(VBlank),
 	.IO_LATCH_IN(USER_IN[4]),
 	.IO_LATCH_OUT(llapi_latch_o2),
 	.IO_DATA_IN(USER_IN[5]),
@@ -798,14 +816,9 @@ LLAPI llapi2
 	.LLAPI_BUTTONS(llapi_buttons2),
 	.LLAPI_ANALOG(llapi_analog2),
 	.LLAPI_TYPE(llapi_type2),
-	.LLAPI_EN(llapi_en2)
+	.LLAPI_EN(llapi_en2),
+	.N64_RUMBLE(llapi_rumble_request[1])
 );
-
-// controller id is 0 if there is either an Atari controller or no controller
-// if id is 0, assume there is no controller
-// also check for 255 ('Searching mode') and treat that as 'no controller' as well
-wire use_llapi  = llapi_en && ((|llapi_type  && ~(&llapi_type))); //  || llapi_button_pressed);
-wire use_llapi2 = llapi_en2 && ((|llapi_type2 && ~(&llapi_type2))); // || llapi_button_pressed2);
 
 //Controller string provided by core for reference (order is important)
 //Controller specific mapping based on type. More info here : https://docs.google.com/document/d/12XpxrmKYx_jgfEPyw-O2zex1kTQZZ-NSBdLO2RQPRzM/edit

@@ -8,3 +8,5 @@ set_global_assignment -name SDC_FILE N64.sdc
 set_global_assignment -name VERILOG_FILE rtl/N64_SNAC.v
 set_global_assignment -name VERILOG_FILE rtl/pll_cfg_small.v
 set_global_assignment -name SYSTEMVERILOG_FILE rtl/llapi.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/llapi_enhanced.sv
+set_global_assignment -name SYSTEMVERILOG_FILE rtl/n64_llapi_rumble.sv

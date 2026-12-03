@@ -1,3 +1,9 @@
+## LLAPI Enhanced 1.2 rumble experiment
+
+This branch integrates rumble for the LLAPI ports. See the
+[integration notes](llapi/README.md) for controller routing, source provenance,
+tests and pending hardware validation, and the [build guide](llapi/BUILDING.md)
+for the normal and Turbo compilation workflow.
 
 ## Hardware Requirements
 SDRAM of any size is required.
