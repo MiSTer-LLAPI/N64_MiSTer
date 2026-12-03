@@ -20,13 +20,23 @@ checkout, an exact source SHA and a fresh output directory.
 original reports are copied before a separate post-fit analysis runs:
 
 ```sh
-quartus_sta N64 --multicorner=on --do_report_timing --write_settings_files=off
+quartus_sta N64 --multicorner=on --do_report_timing
 ```
 
 The project historically sets `TIMEQUEST_MULTICORNER_ANALYSIS OFF`. The
 additional command explicitly analyzes slow and fast operating corners,
-without a new fit or rewritten project settings. The command-line option is
+without a new fit. Pre/post settings snapshots retain any tool changes,
+including Quartus version metadata. The command-line options are
 documented in the [Quartus Standard Timing Analyzer executable reference](https://docs.altera.com/r/docs/683068/18.1/intel-quartus-prime-standard-edition-user-guide/the-quartus_sta-executable).
+Quartus STA 20.1.1 does not support `--write_settings_files`; that option must
+not be passed to this executable.
+
+Compiler and analyzer output streams live to the workflow log while its
+exact merged output bytes are retained in the original log files. The
+original compile reports are archived before their STA outputs are removed.
+A failed additional STA command produces an explicit rejection receipt
+with the command-log hash; it does not copy an old report into the
+multicorner report directory. A successful command must create a new report.
 
 Acceptance requires successful compilation and multicorner analysis, at
 least three slow/fast Cyclone V corners, and complete finite nonnegative

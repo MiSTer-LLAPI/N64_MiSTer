@@ -130,17 +130,27 @@ def timing_gate(report: Path, output: Path) -> bool:
         result = parse_timing(report.read_text(errors="replace"))
         result.update(report=report.name, report_sha256=sha256(report))
     except OSError as exc:
-        result = {"accepted": False, "report": report.name, "errors": [str(exc)]}
+        result = {"accepted": False, "required_categories": list(REQUIRED_TIMING),
+                  "report": report.name, "report_sha256": None, "errors": [str(exc)]}
     write_json(output, result)
     return result["accepted"]
 
 
 def logged(command: list[str], destination: Path) -> int:
     print("Running: " + " ".join(command), flush=True)
-    with destination.open("w") as stream:
-        result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT)
-    print(f"Exit {result.returncode}; log: {destination}", flush=True)
-    return result.returncode
+    with destination.open("wb") as stream, subprocess.Popen(
+            command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            bufsize=0) as process:
+        # Preserve the exact merged output bytes while making progress visible
+        # immediately in Actions, without waiting for Quartus to finish.
+        for chunk in iter(lambda: process.stdout.read(65536), b""):
+            stream.write(chunk)
+            stream.flush()
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+        returncode = process.wait()
+    print(f"Exit {returncode}; log: {destination}", flush=True)
+    return returncode
 
 
 def tracked_files() -> list[Path]:
@@ -168,6 +178,30 @@ def archive_reports(output_dir: Path, destination: Path) -> None:
     for source in output_dir.glob("N64.*"):
         if source.is_file() and source.suffix in REPORT_SUFFIXES:
             shutil.copyfile(source, destination / source.name)
+
+
+def multicorner_timing(output_dir: Path, report_dir: Path) -> tuple[int, bool]:
+    # The original compile reports have already been archived. Remove its STA
+    # outputs so even a successful command cannot reuse stale timing evidence.
+    for suffix in (".rpt", ".summary"):
+        previous = output_dir / ("N64.sta" + suffix)
+        if previous.is_file():
+            previous.unlink()
+    log = report_dir / "multicorner-sta.original.log"
+    returncode = logged(
+        ["quartus_sta", "N64", "--multicorner=on", "--do_report_timing"], log)
+    if returncode:
+        write_json(report_dir / "TIMING.json", {
+            "accepted": False, "required_categories": list(REQUIRED_TIMING),
+            "report": None, "report_sha256": None,
+            "command_log": log.name, "command_log_sha256": sha256(log),
+            "errors": [f"Multicorner STA exited with code {returncode}; see {log.name}. "
+                       "No timing report from this failed analysis is accepted."],
+        })
+        return returncode, False
+    archive_reports(output_dir, report_dir / "multicorner-reports")
+    return returncode, timing_gate(
+        report_dir / "multicorner-reports/N64.sta.rpt", report_dir / "TIMING.json")
 
 
 def retain_binary(report_dir: Path, rbf: Path, info: dict) -> Path | None:
@@ -256,14 +290,11 @@ def main() -> int:
         info["compile_success"] = info["compile_returncode"] == 0
         archive_reports(output_dir, report_dir / "compile-reports")
         if info["compile_success"]:
-            # Analyze additional corners without refitting or rewriting QSF.
-            info["multicorner_sta_returncode"] = logged(
-                ["quartus_sta", "N64", "--multicorner=on", "--do_report_timing", "--write_settings_files=off"],
-                report_dir / "multicorner-sta.original.log")
+            # Analyze additional corners without refitting. Settings snapshots
+            # retain any changes made by the tool, including version metadata.
+            info["multicorner_sta_returncode"], info["five_category_timing_passed"] = multicorner_timing(
+                output_dir, report_dir)
             info["multicorner_sta_success"] = info["multicorner_sta_returncode"] == 0
-            archive_reports(output_dir, report_dir / "multicorner-reports")
-            info["five_category_timing_passed"] = timing_gate(
-                report_dir / "multicorner-reports/N64.sta.rpt", report_dir / "TIMING.json")
         info["postcompile_settings_sha256"] = snapshot_settings(report_dir / "compiled-settings")
         rbf = output_dir / "N64.rbf"
         if info["compile_success"] and (not rbf.is_file() or rbf.stat().st_size == 0):
